@@ -42,3 +42,30 @@ test('5. 批量比较新功能', async ({ app }) => {
   await expect(app!.getByText('.stars')).toBeVisible()
   await expect(app!.getByText('36508')).toBeVisible()
 })
+
+test('6. 新功能：下载运行结果', async ({ app }) => {
+    await app.locator('#json-input').fill('{"name":"jq","stars":36508}')
+    await app.locator('#filter').fill('.name')
+    await expect(app.getByRole('region', { name: '运行结果', exact: true })).toContainText('jq', { timeout: 10000 })
+    await app.locator('#download-result').click()
+    await expect(app.locator('#result-download-link')).toHaveAttribute('download', 'jq-result.json')
+    await expect(app.locator('#result-download-link')).toHaveAttribute('href', /^data:application\/json/)
+})
+
+test('7. 新功能：导入收藏表达式', async ({ app }) => {
+    const text = await Bun.file(new URL('./favorites.json', import.meta.url).pathname).text()
+    await app.evaluate(`fetch('/api/favorites/import',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:${JSON.stringify(text)}})}).then(r=>r.json())`)
+    await app.reload()
+    await expect(app.getByRole('list', { name: '已保存的表达式列表' })).toContainText('导入的表达式', { timeout: 10000 })
+})
+
+test('8. 新功能：历史表达式一键回填', async ({ app }) => {
+    await app.locator('#json-input').fill('{"name":"jq","stars":36508}')
+    await app.locator('#filter').fill('.stars')
+    await expect(app.getByRole('region', { name: '运行结果', exact: true })).toContainText('36508', { timeout: 10000 })
+    await app.getByRole('button', { name: '刷新历史' }).click()
+    const button = app.getByRole('button', { name: /回填历史表达式/ }).first()
+    const label = await button.name()
+    await button.click()
+    await expect(app.locator('#filter')).toHaveValue(label.replace('回填历史表达式 ', ''))
+})

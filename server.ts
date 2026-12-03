@@ -256,6 +256,39 @@ export default {
         return json({ ok: true, favorites })
       }
 
+      // New feature: import saved expressions from a JSON file.
+      if (path === '/api/favorites/import' && method === 'POST') {
+        const body = (await request.json()) as { text?: unknown }
+        if (typeof body.text !== 'string' || body.text.trim() === '') {
+          return json({ ok: false, error: '请选择要导入的 JSON 文件' }, 400)
+        }
+        let incoming: unknown
+        try {
+          incoming = JSON.parse(body.text)
+        } catch {
+          return json({ ok: false, error: '文件不是合法的 JSON' }, 400)
+        }
+        if (!Array.isArray(incoming)) {
+          return json({ ok: false, error: 'JSON 顶层必须是数组' }, 400)
+        }
+        const favorites = loadFavorites()
+        let added = 0
+        for (const item of incoming) {
+          if (!item || typeof item !== 'object') continue
+          const record = item as { name?: unknown; filter?: unknown }
+          const name = typeof record.name === 'string' ? record.name.trim() : ''
+          const filter = typeof record.filter === 'string' ? record.filter : ''
+          if (!name || checkFilter(filter)) continue
+          const existing = favorites.findIndex((f) => f.name === name)
+          const favorite: Favorite = { name, filter, createdAt: new Date().toISOString() }
+          if (existing >= 0) favorites[existing] = favorite
+          else favorites.push(favorite)
+          added++
+        }
+        saveJson(favoritesFile(), favorites)
+        return json({ ok: true, added, favorites })
+      }
+
       if (path === '/api/favorites' && method === 'DELETE') {
         const name = url.searchParams.get('name') || ''
         const favorites = loadFavorites().filter((f) => f.name !== name)

@@ -90,6 +90,7 @@
           <button type="button" id="run" class="primary">运行表达式</button>
           <button type="button" id="format">格式化 JSON</button>
           <button type="button" id="copy">复制结果</button>
+          <button type="button" id="download-result">下载结果</button>
           <button type="button" id="clear-input">清空输入</button>
         </div>
         <p id="status" role="status" aria-live="polite"></p>
@@ -99,6 +100,7 @@
       <section class="card" aria-labelledby="result-heading">
         <h2 id="result-heading">3. 运行结果</h2>
         <pre id="result" role="region" aria-label="运行结果"></pre>
+        <a id="result-download-link" hidden download="jq-result.json">下载结果文件</a>
       </section>
 
       <section class="card" aria-labelledby="fav-heading">
@@ -111,6 +113,8 @@
         <ul id="fav-list" aria-label="已保存的表达式列表"></ul>
         <div class="row">
           <a id="export-fav" href="/api/favorites/export" download="jq-favorites.json">导出表达式（JSON）</a>
+          <label for="import-fav" style="font-weight:500;margin:0">导入：</label>
+          <input id="import-fav" type="file" accept=".json,application/json" aria-label="导入表达式 JSON 文件" />
         </div>
       </section>
 

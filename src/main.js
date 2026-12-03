@@ -227,7 +227,7 @@ async function loadHistory() {
     }
     const table = document.createElement('table')
     const head = document.createElement('tr')
-    for (const title of ['时间', '表达式', '输入 / 输出预览']) {
+    for (const title of ['时间', '表达式', '输入 / 输出预览', '操作']) {
       const th = document.createElement('th')
       th.textContent = title
       head.appendChild(th)
@@ -244,6 +244,18 @@ async function loadHistory() {
         td.textContent = value
         tr.appendChild(td)
       }
+      const actionCell = document.createElement('td')
+      const apply = document.createElement('button')
+      apply.type = 'button'
+      apply.textContent = '回填表达式'
+      apply.setAttribute('aria-label', `回填历史表达式 ${item.filter}`)
+      apply.onclick = () => {
+        $('filter').value = item.filter
+        setStatus('已回填历史表达式')
+        scheduleRun()
+      }
+      actionCell.appendChild(apply)
+      tr.appendChild(actionCell)
       table.appendChild(tr)
     }
     target.appendChild(table)
@@ -279,6 +291,29 @@ function install() {
   $('format').addEventListener('click', () => {
     $('filter').value = '.'
     scheduleRun()
+  })
+  $('download-result').addEventListener('click', () => {
+    const link = $('result-download-link')
+    const value = $('result').textContent || ''
+    link.href = 'data:application/json;charset=utf-8,' + encodeURIComponent(value)
+    link.download = 'jq-result.json'
+    link.click()
+    setStatus('结果已保存为 jq-result.json')
+  })
+  $('import-fav').addEventListener('change', async () => {
+    const file = $('import-fav').files && $('import-fav').files[0]
+    if (!file) return
+    try {
+      const data = await api('/api/favorites/import', {
+        method: 'POST',
+        body: JSON.stringify({ text: await file.text() }),
+      })
+      setStatus(`已导入 ${data.added} 条表达式（来自 ${file.name}）`)
+      setError('')
+      await loadFavorites()
+    } catch (error) {
+      setError(error.message)
+    }
   })
   $('copy').addEventListener('click', async () => {
     try {
