@@ -1,0 +1,44 @@
+import { test, expect } from 'acdev/test'
+
+const jsonInput = (app: any) => app.getByRole('textbox', { name: 'JSON 输入' })
+const filterInput = (app: any) => app.getByRole('textbox', { name: 'jq 表达式' })
+const result = (app: any) => app.getByRole('region', { name: '运行结果', exact: true })
+const alert = (app: any) => app.getByRole('alert')
+
+test('1. 粘贴 JSON、输入表达式并实时看到结果', async ({ app }) => {
+  await jsonInput(app).fill('{"people":[{"name":"Ada","age":36},{"name":"Grace","age":45}]}')
+  await filterInput(app).fill('.people[] | select(.age > 40) | .name')
+  await expect(result(app)).toContainText('Grace', { timeout: 10000 })
+  await expect(result(app)).not.toContainText('Ada')
+})
+
+test('2. 表达式写错时显示错误信息', async ({ app }) => {
+  await jsonInput(app).fill('{"a":1}')
+  await filterInput(app).fill('.[')
+  await expect(alert(app)).toContainText('error', { timeout: 10000 })
+})
+
+test('3. 保存常用表达式，重新打开后还在', async ({ app }) => {
+  await jsonInput(app).fill('{"a":1}')
+  await filterInput(app).fill('.a')
+  await app!.getByRole('textbox', { name: '表达式名称' }).fill('取 a')
+  await app!.getByRole('button', { name: '保存当前表达式' }).click()
+  await expect(app!.getByRole('list', { name: '已保存的表达式列表' })).toContainText('取 a')
+  await app!.reload()
+  await expect(app!.getByRole('list', { name: '已保存的表达式列表' })).toContainText('取 a')
+})
+
+test('4. 打开 JSON 文件（拖入）并运行', async ({ app, acde }) => {
+  await acde.drop([new URL('./sample.json', import.meta.url).pathname], { web: 'jq' })
+  await expect(jsonInput(app)).toHaveValue(/from file/, { timeout: 10000 })
+  await filterInput(app).fill('.hello')
+  await expect(result(app)).toContainText('from file', { timeout: 10000 })
+})
+
+test('5. 批量比较新功能', async ({ app }) => {
+  await jsonInput(app).fill('{"name":"jq","stars":36508}')
+  await app!.getByRole('textbox', { name: '待比较的表达式' }).fill('.name\n.stars')
+  await app!.getByRole('button', { name: '并排运行' }).click()
+  await expect(app!.getByText('.stars')).toBeVisible()
+  await expect(app!.getByText('36508')).toBeVisible()
+})
