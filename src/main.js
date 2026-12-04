@@ -1,3 +1,5 @@
+import { actions } from 'acde:actions'
+
 /// <reference types="@acde/api/app" />
 
 const $ = (id) => document.getElementById(id)
@@ -356,3 +358,50 @@ loadHistory()
 $('json-input').value = examples.repo.input
 $('filter').value = examples.repo.filter
 run()
+
+
+// Actions for Dopame OS 总管 (declare them in acde.config.jsonc).
+actions.handle('run_jq_filter', async (args, call) => {
+    if (typeof args.json !== 'string' || typeof args.filter !== 'string') {
+        return { error: { code: 'bad_args', message: '缺少 json 或 filter' } }
+    }
+    const res = await fetch('/api/run', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ input: args.json, filter: args.filter }),
+        signal: call.signal,
+    })
+    const data = await res.json()
+    return { ok: true, output: { ok: !!data.ok, output: data.output || '', error: data.error || '' } }
+})
+
+actions.handle('save_favorite_filter', async (args, call) => {
+    if (typeof args.name !== 'string' || typeof args.filter !== 'string') {
+        return { error: { code: 'bad_args', message: '缺少 name 或 filter' } }
+    }
+    const res = await fetch('/api/favorites', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: args.name, filter: args.filter }),
+        signal: call.signal,
+    })
+    const data = await res.json()
+    if (!data.ok) return { error: { code: 'failed', message: data.error || '保存失败' } }
+    await loadFavorites()
+    return { ok: true, output: { saved: true } }
+})
+
+actions.handle('list_favorite_filters', async (args, call) => {
+    const res = await fetch('/api/favorites', { signal: call.signal })
+    const data = await res.json()
+    return { ok: true, output: { favorites: data.favorites || [] } }
+})
+
+actions.handle('load_example_json', async (args, call) => {
+    const input = document.getElementById('json-input')
+    if (!input) return { error: { code: 'no_page', message: '页面尚未就绪' } }
+    input.value = examples.repo.input
+    document.getElementById('filter').value = examples.repo.filter
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    return { ok: true, output: { loaded: true } }
+})

@@ -15,5 +15,56 @@
   "backend": {
     "entry": "server.ts",
     "port": 3000
-  }
+  },
+  "actions": [
+    {
+      "name": "run_jq_filter",
+      "description": "对给定 JSON 执行 jq 表达式，返回结果文本或错误信息。json 是 JSON 文本，filter 是 jq 表达式。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "json": { "type": "string", "description": "JSON 文本" },
+          "filter": { "type": "string", "description": "jq 表达式，例如 .name" }
+        },
+        "required": ["json", "filter"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": { "type": "boolean" },
+          "output": { "type": "string" },
+          "error": { "type": "string" }
+        }
+      },
+      "annotations": { "destructive": false, "toolRisk": "readOnly" }
+    },
+    {
+      "name": "save_favorite_filter",
+      "description": "把常用 jq 表达式保存起来，name 是名称，filter 是表达式。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "description": "表达式名称" },
+          "filter": { "type": "string", "description": "jq 表达式" }
+        },
+        "required": ["name", "filter"]
+      },
+      "outputSchema": { "type": "object", "properties": { "saved": { "type": "boolean" } } },
+      "annotations": { "destructive": false }
+    },
+    {
+      "name": "list_favorite_filters",
+      "description": "列出已保存的所有常用 jq 表达式。",
+      "inputSchema": { "type": "object", "properties": {}, "required": [] },
+      "outputSchema": { "type": "object", "properties": { "favorites": { "type": "array", "items": { "type": "object" } } } },
+      "annotations": { "destructive": false, "toolRisk": "readOnly" }
+    },
+    {
+      "name": "load_example_json",
+      "description": "载入内置示例 JSON 到输入框，方便快速试用。",
+      "inputSchema": { "type": "object", "properties": {}, "required": [] },
+      "outputSchema": { "type": "object", "properties": { "loaded": { "type": "boolean" } } },
+      "annotations": { "destructive": false }
+    }
+  ]
 }
