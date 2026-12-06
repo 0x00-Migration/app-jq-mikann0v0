@@ -1,4 +1,5 @@
 import { test, expect } from 'acdev/test'
+import { fileURLToPath } from 'node:url'
 
 const jsonInput = (app: any) => app.getByRole('textbox', { name: 'JSON 输入' })
 const filterInput = (app: any) => app.getByRole('textbox', { name: 'jq 表达式' })
@@ -29,7 +30,7 @@ test('3. 保存常用表达式，重新打开后还在', async ({ app }) => {
 })
 
 test('4. 打开 JSON 文件（拖入）并运行', async ({ app, acde }) => {
-  await acde.drop([new URL('./sample.json', import.meta.url).pathname], { web: 'jq' })
+  await acde.drop([fileURLToPath(new URL('./sample.json', import.meta.url))], { web: 'jq' })
   await expect(jsonInput(app)).toHaveValue(/from file/, { timeout: 10000 })
   await filterInput(app).fill('.hello')
   await expect(result(app)).toContainText('from file', { timeout: 10000 })
@@ -53,7 +54,7 @@ test('6. 新功能：下载运行结果', async ({ app }) => {
 })
 
 test('7. 新功能：导入收藏表达式', async ({ app }) => {
-    const text = await Bun.file(new URL('./favorites.json', import.meta.url).pathname).text()
+    const text = await Bun.file(fileURLToPath(new URL('./favorites.json', import.meta.url))).text()
     await app.evaluate(`fetch('/api/favorites/import',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text:${JSON.stringify(text)}})}).then(r=>r.json())`)
     await app.reload()
     await expect(app.getByRole('list', { name: '已保存的表达式列表' })).toContainText('导入的表达式', { timeout: 10000 })
@@ -68,4 +69,25 @@ test('8. 新功能：历史表达式一键回填', async ({ app }) => {
     const label = await button.name()
     await button.click()
     await expect(app.locator('#filter')).toHaveValue(label.replace('回填历史表达式 ', ''))
+})
+
+test('9. 负号表达式与默认批量比较（keys）及两步删除收藏', async ({ app }) => {
+    await jsonInput(app).fill('{"name":"jq","stars":36508,"age":10}')
+    await filterInput(app).fill('-.age')
+    await expect(result(app)).toContainText('-10', { timeout: 10000 })
+
+    await app.getByRole('button', { name: '并排运行' }).click()
+    await expect(app.locator('#compare-result')).toContainText('"stars"', { timeout: 10000 })
+
+    await app.getByRole('textbox', { name: '表达式名称' }).fill('待删表达式')
+    await app.getByRole('button', { name: '保存当前表达式' }).click()
+    await expect(app.getByRole('list', { name: '已保存的表达式列表' })).toContainText('待删表达式')
+    const delBtn = app.getByRole('button', { name: '删除表达式 待删表达式' })
+    await delBtn.click()
+    const confirmBtn = app.getByRole('button', { name: '再点一次确认删除 待删表达式' })
+    await expect(confirmBtn).toBeVisible()
+    await confirmBtn.click()
+    await expect(app.getByRole('list', { name: '已保存的表达式列表' })).not.toContainText('待删表达式')
+    await app.reload()
+    await expect(app.getByRole('list', { name: '已保存的表达式列表' })).not.toContainText('待删表达式')
 })

@@ -10,7 +10,9 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -19,6 +21,8 @@ import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const MAX_INPUT = 8 * 1024 * 1024
+const MAX_OUTPUT = 4 * 1024 * 1024
+const MAX_ERROR = 256 * 1024
 const RUN_TIMEOUT_MS = 5000
 
 type RunResult = {
@@ -45,7 +49,11 @@ function dataDir(): string {
 
 function assetDirs(): string[] {
   // In a built package, public/ becomes web/. When running from source it is public/.
-  return [join(here, '..', 'web', 'bin'), join(here, '..', 'public', 'bin')]
+  return [
+    join(here, '..', 'web', 'bin'),
+    join(here, '..', 'public', 'bin'),
+    join(here, 'public', 'bin'),
+  ]
 }
 
 let cachedBinary: string | null = null
@@ -68,9 +76,18 @@ function jqBinary(): string {
     .find((p) => existsSync(p))
   if (!src) throw new Error(`随包 jq 程序缺失：${name}。请检查安装包中的 public/bin/`)
   if (!existsSync(dest) || statSync(dest).size !== statSync(src).size) {
-    copyFileSync(src, dest)
+    const tmp = `${dest}.${process.pid}.${Date.now()}.tmp`
+    try {
+      copyFileSync(src, tmp)
+      chmodSync(tmp, 0o755)
+      renameSync(tmp, dest)
+    } catch (e) {
+      try { unlinkSync(tmp) } catch {}
+      throw e
+    }
+  } else {
+    chmodSync(dest, 0o755)
   }
-  chmodSync(dest, 0o755)
   cachedBinary = dest
   return dest
 }
@@ -79,7 +96,10 @@ function runJq(input: string, filter: string): Promise<RunResult> {
   return new Promise((resolve) => {
     let child
     try {
-      child = spawn(jqBinary(), [filter], { stdio: ['pipe', 'pipe', 'pipe'] })
+      child = spawn(jqBinary(), ['--', filter], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: { LC_ALL: 'C.UTF-8' },
+      })
     } catch (error) {
       resolve({ ok: false, output: '', error: String(error), code: null })
       return
@@ -87,28 +107,60 @@ function runJq(input: string, filter: string): Promise<RunResult> {
     let output = ''
     let error = ''
     let killedByTimeout = false
+    let killedByLimit = false
+    let settled = false
+    const finish = (res: RunResult) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(res)
+    }
     const timer = setTimeout(() => {
       killedByTimeout = true
-      child.kill()
+      try { child.kill('SIGKILL') } catch {}
     }, RUN_TIMEOUT_MS)
 
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk) => {
+      if (killedByLimit) return
       output += chunk
-      if (output.length > MAX_INPUT * 4) child.kill()
+      if (output.length > MAX_OUTPUT) {
+        killedByLimit = true
+        output = ''
+        try { child.kill('SIGKILL') } catch {}
+      }
     })
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', (chunk) => {
-      error += chunk
+      if (error.length < MAX_ERROR) {
+        error += chunk.slice(0, MAX_ERROR - error.length)
+      }
+    })
+    child.stdin.on('error', () => {
+      // Ignore EPIPE when jq exits before consuming large stdin.
     })
     child.on('error', (e) => {
-      clearTimeout(timer)
-      resolve({ ok: false, output: '', error: String(e), code: null })
+      finish({ ok: false, output: '', error: String(e), code: null })
     })
     child.on('close', (code) => {
-      clearTimeout(timer)
-      if (killedByTimeout) error += '\n表达式执行超时（5 秒）'
-      resolve({ ok: code === 0, output, error: error.trim(), code })
+      if (killedByLimit) {
+        finish({
+          ok: false,
+          output: '',
+          error: '输出过大（超过 4 MiB 限制），已中止执行',
+          code,
+        })
+        return
+      }
+      if (killedByTimeout) {
+        error += '\n表达式执行超时（5 秒）'
+      }
+      finish({
+        ok: code === 0 && !killedByTimeout,
+        output,
+        error: error.trim(),
+        code,
+      })
     })
     // Bun's child.stdin is a writer without setEncoding; end() accepts a string.
     child.stdin.end(input)
@@ -134,7 +186,14 @@ function loadJson<T>(path: string, fallback: T): T {
 
 function saveJson(path: string, value: unknown): void {
   mkdirSync(dataDir(), { recursive: true })
-  writeFileSync(path, JSON.stringify(value, null, 2), 'utf8')
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`
+  try {
+    writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8')
+    renameSync(tmp, path)
+  } catch (e) {
+    try { unlinkSync(tmp) } catch {}
+    throw e
+  }
 }
 
 function loadFavorites(): Favorite[] {
@@ -154,16 +213,31 @@ function json(body: unknown, status = 200): Response {
   })
 }
 
-function text(body: string, contentType = 'text/plain; charset=utf-8'): Response {
-  return new Response(body, { headers: { 'content-type': contentType } })
+function text(
+  body: string,
+  contentType = 'text/plain; charset=utf-8',
+  extraHeaders: Record<string, string> = {},
+): Response {
+  return new Response(body, { headers: { 'content-type': contentType, ...extraHeaders } })
 }
 
-function checkFilter(filter: string): string | null {
+function checkFilter(filter: unknown): string | null {
   if (typeof filter !== 'string') return '表达式必须是字符串'
   if (filter.trim() === '') return '请输入 jq 表达式'
   if (filter.length > 2000) return '表达式过长（最多 2000 字符）'
-  if (filter.trimStart().startsWith('-')) return '表达式不能以 - 开头（会被当作命令行选项）'
   return null
+}
+
+async function readJsonBody<T>(request: Request): Promise<{ ok: true; data: T } | { ok: false; response: Response }> {
+  try {
+    const parsed = await request.json()
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, response: json({ ok: false, error: '请求体必须是 JSON 对象' }, 400) }
+    }
+    return { ok: true, data: parsed as T }
+  } catch {
+    return { ok: false, response: json({ ok: false, error: '请求体不是合法的 JSON' }, 400) }
+  }
 }
 
 function checkInput(input: unknown): string | null {
@@ -187,22 +261,26 @@ export default {
 
     try {
       if (path === '/api/health' && method === 'GET') {
+        jqBinary()
         return json({ ok: true, binary: binaryName(), version: 'jq-1.7.1' })
       }
 
       if (path === '/api/run' && method === 'POST') {
-        const body = (await request.json()) as { input?: unknown; filter?: unknown }
+        const parsed = await readJsonBody<{ input?: unknown; filter?: unknown; recordHistory?: unknown }>(request)
+        if (!parsed.ok) return parsed.response
+        const body = parsed.data
         const badInput = checkInput(body.input)
         if (badInput) return json({ ok: false, error: badInput }, 400)
         const input = body.input as string
-        const filter = (body.filter ?? '.') as string
+        const filter = (body.filter ?? '.') as unknown
         const badFilter = checkFilter(filter)
         if (badFilter) return json({ ok: false, error: badFilter }, 400)
-        const result = await runJq(input, filter)
-        if (result.ok || result.error) {
+        const filterStr = filter as string
+        const result = await runJq(input, filterStr)
+        if (body.recordHistory !== false && (result.ok || result.error)) {
           recordHistory({
             ts: new Date().toISOString(),
-            filter,
+            filter: filterStr,
             inputPreview: input.slice(0, 120),
             outputPreview: result.output.slice(0, 120) || result.error.slice(0, 120),
             ok: result.ok,
@@ -213,23 +291,26 @@ export default {
 
       // New feature: run several filters over the same input and compare side by side.
       if (path === '/api/compare' && method === 'POST') {
-        const body = (await request.json()) as { input?: unknown; filters?: unknown }
+        const parsed = await readJsonBody<{ input?: unknown; filters?: unknown }>(request)
+        if (!parsed.ok) return parsed.response
+        const body = parsed.data
         const badInput = checkInput(body.input)
         if (badInput) return json({ ok: false, error: badInput }, 400)
         const filters = Array.isArray(body.filters) ? (body.filters as unknown[]) : []
         if (filters.length === 0 || filters.length > 12) {
           return json({ ok: false, error: '请输入 1 到 12 条表达式，每行一条' }, 400)
         }
-        const results = []
-        for (const filter of filters) {
-          const badFilter = checkFilter(filter)
-          if (badFilter) {
-            results.push({ filter: String(filter), ok: false, output: '', error: badFilter })
-            continue
-          }
-          const r = await runJq(body.input as string, filter as string)
-          results.push({ filter, ok: r.ok, output: r.output, error: r.error })
-        }
+        const input = body.input as string
+        const results = await Promise.all(
+          filters.map(async (filter) => {
+            const badFilter = checkFilter(filter)
+            if (badFilter) {
+              return { filter: String(filter), ok: false, output: '', error: badFilter }
+            }
+            const r = await runJq(input, filter as string)
+            return { filter, ok: r.ok, output: r.output, error: r.error }
+          }),
+        )
         return json({ ok: true, results })
       }
 
@@ -238,11 +319,14 @@ export default {
       }
 
       if (path === '/api/favorites' && method === 'POST') {
-        const body = (await request.json()) as { name?: unknown; filter?: unknown }
+        const parsed = await readJsonBody<{ name?: unknown; filter?: unknown }>(request)
+        if (!parsed.ok) return parsed.response
+        const body = parsed.data
         const badFilter = checkFilter(body.filter)
         if (badFilter) return json({ ok: false, error: badFilter }, 400)
         const name = typeof body.name === 'string' ? body.name.trim() : ''
         if (!name) return json({ ok: false, error: '请给表达式起个名字' }, 400)
+        if (name.length > 120) return json({ ok: false, error: '名称过长（最多 120 字符）' }, 400)
         const favorites = loadFavorites()
         const existing = favorites.findIndex((f) => f.name === name)
         const item: Favorite = {
@@ -258,9 +342,14 @@ export default {
 
       // New feature: import saved expressions from a JSON file.
       if (path === '/api/favorites/import' && method === 'POST') {
-        const body = (await request.json()) as { text?: unknown }
+        const parsed = await readJsonBody<{ text?: unknown }>(request)
+        if (!parsed.ok) return parsed.response
+        const body = parsed.data
         if (typeof body.text !== 'string' || body.text.trim() === '') {
           return json({ ok: false, error: '请选择要导入的 JSON 文件' }, 400)
+        }
+        if (body.text.length > 1024 * 1024) {
+          return json({ ok: false, error: '导入文件过大（最多 1 MiB）' }, 400)
         }
         let incoming: unknown
         try {
@@ -273,12 +362,12 @@ export default {
         }
         const favorites = loadFavorites()
         let added = 0
-        for (const item of incoming) {
+        for (const item of incoming.slice(0, 500)) {
           if (!item || typeof item !== 'object') continue
           const record = item as { name?: unknown; filter?: unknown }
           const name = typeof record.name === 'string' ? record.name.trim() : ''
           const filter = typeof record.filter === 'string' ? record.filter : ''
-          if (!name || checkFilter(filter)) continue
+          if (!name || name.length > 120 || checkFilter(filter)) continue
           const existing = favorites.findIndex((f) => f.name === name)
           const favorite: Favorite = { name, filter, createdAt: new Date().toISOString() }
           if (existing >= 0) favorites[existing] = favorite
@@ -298,7 +387,11 @@ export default {
 
       // New feature: export the saved expressions as a JSON file.
       if (path === '/api/favorites/export' && method === 'GET') {
-        return text(JSON.stringify(loadFavorites(), null, 2), 'application/json; charset=utf-8')
+        return text(
+          JSON.stringify(loadFavorites(), null, 2),
+          'application/json; charset=utf-8',
+          { 'content-disposition': 'attachment; filename="jq-favorites.json"' },
+        )
       }
 
       if (path === '/api/history' && method === 'GET') {

@@ -15,7 +15,11 @@
       @media (prefers-color-scheme: dark) {
         body { color: #eceaf3; background: #1b1a22 }
         .card, pre, input, textarea, select { background: #25242e !important; color: #eceaf3 !important; border-color: #3a3946 !important }
-        .muted { color: #a9a6b8 !important }
+        button:not(.primary) { background: #2e2d3a; color: #eceaf3; border-color: #464457 }
+        .sub, .muted { color: #a9a6b8 !important }
+        li, th, td { border-color: #3a3946 }
+        td pre { background: transparent !important; border: 0 !important }
+        a { color: #8ab4ff }
       }
       h1 { font-size: 21px; margin: 0 0 2px }
       h2 { font-size: 15px; margin: 0 0 10px }
@@ -63,7 +67,7 @@
   </head>
   <body>
     <h1>jq · JSON 工作台</h1>
-    <p class="sub">原项目 <a href="https://github.com/jqlang/jq" target="_blank">jqlang/jq</a> 1.7.1（MIT），在 Dopame OS 上由随包静态程序执行，全部计算在本机完成。</p>
+    <p class="sub">原项目 <a href="https://github.com/jqlang/jq" target="_blank" rel="noopener noreferrer">jqlang/jq</a> 1.7.1（MIT），在 Dopame OS 上由随包静态程序执行，全部计算在本机完成。</p>
 
     <div class="grid">
       <section class="card" aria-labelledby="input-heading">
@@ -122,8 +126,8 @@
         <h2 id="compare-heading">批量比较（新功能）</h2>
         <label for="compare-filters">每行一条表达式，共用上面的 JSON</label>
         <textarea id="compare-filters" aria-label="待比较的表达式" spellcheck="false" style="min-height:70px">.name
-.age
-.keys</textarea>
+.stars
+keys</textarea>
         <div class="row"><button type="button" id="compare">并排运行</button></div>
         <div id="compare-result" aria-live="polite"></div>
       </section>

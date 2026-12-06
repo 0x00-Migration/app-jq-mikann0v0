@@ -59,7 +59,8 @@ async function api(path, options = {}) {
   return data
 }
 
-async function run() {
+async function run(opts = {}) {
+  const { recordHistory = true } = opts
   if (running) {
     pendingRun = true
     return
@@ -72,15 +73,10 @@ async function run() {
   try {
     const data = await api('/api/run', {
       method: 'POST',
-      body: JSON.stringify({ input, filter }),
+      body: JSON.stringify({ input, filter, recordHistory }),
     })
     $('result').textContent = data.output || ''
-    if (data.ok) {
-      setStatus(`执行成功（退出码 ${data.code}）`)
-    } else {
-      setError(data.error || '表达式执行失败')
-      setStatus('执行失败')
-    }
+    setStatus(`执行成功（退出码 ${data.code}）`)
   } catch (error) {
     $('result').textContent = ''
     setError(error.message)
@@ -89,20 +85,14 @@ async function run() {
     running = false
     if (pendingRun) {
       pendingRun = false
-      runTimer = setTimeout(run, 0)
+      runTimer = setTimeout(() => run(), 0)
     }
   }
 }
 
 function scheduleRun() {
   clearTimeout(runTimer)
-  runTimer = setTimeout(run, 300)
-}
-
-function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, (c) =>
-    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
-  )
+  runTimer = setTimeout(() => run(), 300)
 }
 
 async function loadFavorites() {
@@ -124,8 +114,8 @@ async function loadFavorites() {
       const small = document.createElement('small')
       small.textContent = fav.name
       info.append(code, small)
-      const actions = document.createElement('div')
-      actions.className = 'row'
+      const btnGroup = document.createElement('div')
+      btnGroup.className = 'row'
       const apply = document.createElement('button')
       apply.type = 'button'
       apply.textContent = '应用'
@@ -140,19 +130,35 @@ async function loadFavorites() {
       remove.textContent = '删除'
       remove.setAttribute('aria-label', `删除表达式 ${fav.name}`)
       let armed = false
+      let disarmTimer = null
       remove.onclick = async () => {
         // confirm() is always false in the Dopame runtime: use a two-step button.
         if (!armed) {
           armed = true
           remove.textContent = '再点一次确认'
+          remove.setAttribute('aria-label', `再点一次确认删除 ${fav.name}`)
+          disarmTimer = setTimeout(() => {
+            armed = false
+            remove.textContent = '删除'
+            remove.setAttribute('aria-label', `删除表达式 ${fav.name}`)
+          }, 4000)
           return
         }
-        await api('/api/favorites?name=' + encodeURIComponent(fav.name), { method: 'DELETE' })
-        setStatus(`已删除：${fav.name}`)
-        await loadFavorites()
+        clearTimeout(disarmTimer)
+        try {
+          await api('/api/favorites?name=' + encodeURIComponent(fav.name), { method: 'DELETE' })
+          setStatus(`已删除：${fav.name}`)
+          setError('')
+          await loadFavorites()
+        } catch (error) {
+          armed = false
+          remove.textContent = '删除'
+          remove.setAttribute('aria-label', `删除表达式 ${fav.name}`)
+          setError(error.message)
+        }
       }
-      actions.append(apply, remove)
-      li.append(info, actions)
+      btnGroup.append(apply, remove)
+      li.append(info, btnGroup)
       list.appendChild(li)
     }
   } catch (error) {
@@ -211,6 +217,7 @@ async function compare() {
       table.appendChild(tr)
     }
     target.appendChild(table)
+    setError('')
     setStatus(`已比较 ${data.results.length} 条表达式`)
   } catch (error) {
     target.textContent = error.message
@@ -271,41 +278,75 @@ function installFileHandlers() {
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files && fileInput.files[0]
     if (!file) return
-    $('json-input').value = await file.text()
-    setStatus(`已打开：${file.name}`)
-    scheduleRun()
+    try {
+      if (file.size > 8 * 1024 * 1024) {
+        setError('JSON 文件过大（最多 8 MiB）')
+        return
+      }
+      $('json-input').value = await file.text()
+      setError('')
+      setStatus(`已打开：${file.name}`)
+      scheduleRun()
+    } catch (error) {
+      setError(`读取文件失败：${error.message}`)
+    } finally {
+      fileInput.value = ''
+    }
   })
   addEventListener('dragover', (event) => event.preventDefault())
   addEventListener('drop', async (event) => {
     event.preventDefault()
     const file = event.dataTransfer?.files?.[0]
     if (!file) return
-    $('json-input').value = await file.text()
-    setStatus(`已拖入：${file.name}`)
-    scheduleRun()
+    try {
+      if (file.size > 8 * 1024 * 1024) {
+        setError('JSON 文件过大（最多 8 MiB）')
+        return
+      }
+      $('json-input').value = await file.text()
+      setError('')
+      setStatus(`已拖入：${file.name}`)
+      scheduleRun()
+    } catch (error) {
+      setError(`读取文件失败：${error.message}`)
+    }
   })
 }
 
 function install() {
   $('json-input').addEventListener('input', scheduleRun)
   $('filter').addEventListener('input', scheduleRun)
-  $('run').addEventListener('click', run)
+  $('run').addEventListener('click', () => {
+    clearTimeout(runTimer)
+    run()
+  })
   $('format').addEventListener('click', () => {
     $('filter').value = '.'
-    scheduleRun()
+    clearTimeout(runTimer)
+    run()
   })
   $('download-result').addEventListener('click', () => {
     const link = $('result-download-link')
     const value = $('result').textContent || ''
+    if (!value) {
+      setError('当前没有可下载的结果')
+      return
+    }
     link.href = 'data:application/json;charset=utf-8,' + encodeURIComponent(value)
     link.download = 'jq-result.json'
     link.click()
+    setError('')
     setStatus('结果已保存为 jq-result.json')
   })
   $('import-fav').addEventListener('change', async () => {
-    const file = $('import-fav').files && $('import-fav').files[0]
+    const input = $('import-fav')
+    const file = input.files && input.files[0]
     if (!file) return
     try {
+      if (file.size > 1024 * 1024) {
+        setError('导入文件过大（最多 1 MiB）')
+        return
+      }
       const data = await api('/api/favorites/import', {
         method: 'POST',
         body: JSON.stringify({ text: await file.text() }),
@@ -315,17 +356,27 @@ function install() {
       await loadFavorites()
     } catch (error) {
       setError(error.message)
+    } finally {
+      input.value = ''
     }
   })
   $('copy').addEventListener('click', async () => {
+    const value = $('result').textContent || ''
+    if (!value) {
+      setError('当前没有可复制的结果')
+      return
+    }
     try {
-      await navigator.clipboard.writeText($('result').textContent)
+      await navigator.clipboard.writeText(value)
+      setError('')
       setStatus('结果已复制到剪贴板')
     } catch {
       setError('复制失败，请手动选择结果文本')
     }
   })
   $('clear-input').addEventListener('click', () => {
+    clearTimeout(runTimer)
+    pendingRun = false
     $('json-input').value = ''
     $('result').textContent = ''
     setError('')
@@ -335,9 +386,14 @@ function install() {
   $('compare').addEventListener('click', compare)
   $('refresh-history').addEventListener('click', loadHistory)
   $('clear-history').addEventListener('click', async () => {
-    await api('/api/history', { method: 'DELETE' })
-    await loadHistory()
-    setStatus('历史已清空')
+    try {
+      await api('/api/history', { method: 'DELETE' })
+      await loadHistory()
+      setError('')
+      setStatus('历史已清空')
+    } catch (error) {
+      setError(error.message)
+    }
   })
   for (const button of document.querySelectorAll('.example')) {
     button.addEventListener('click', () => {
@@ -345,7 +401,8 @@ function install() {
       $('json-input').value = example.input
       $('filter').value = example.filter
       setStatus(`已载入示例：${button.textContent}`)
-      scheduleRun()
+      clearTimeout(runTimer)
+      run()
     })
   }
   installFileHandlers()
@@ -357,51 +414,77 @@ loadHistory()
 // First run: the input is empty, so the backend asks for JSON; fill a sample instead.
 $('json-input').value = examples.repo.input
 $('filter').value = examples.repo.filter
-run()
+run({ recordHistory: false })
 
 
 // Actions for Dopame OS 总管 (declare them in acde.config.jsonc).
+function actionFailure(e) {
+    return { error: { code: 'failed', message: e instanceof Error ? e.message : String(e) } }
+}
+
 actions.handle('run_jq_filter', async (args, call) => {
-    if (typeof args.json !== 'string' || typeof args.filter !== 'string') {
+    const a = args && typeof args === 'object' ? args : {}
+    if (typeof a.json !== 'string' || typeof a.filter !== 'string') {
         return { error: { code: 'bad_args', message: '缺少 json 或 filter' } }
     }
-    const res = await fetch('/api/run', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ input: args.json, filter: args.filter }),
-        signal: call.signal,
-    })
-    const data = await res.json()
-    return { ok: true, output: { ok: !!data.ok, output: data.output || '', error: data.error || '' } }
+    try {
+        const res = await fetch('/api/run', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ input: a.json, filter: a.filter, recordHistory: false }),
+            signal: call?.signal,
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok && data.ok === undefined) {
+            return { error: { code: 'failed', message: data.error || `请求失败：${res.status}` } }
+        }
+        return { ok: true, output: { ok: !!data.ok, output: data.output || '', error: data.error || '' } }
+    } catch (e) {
+        return actionFailure(e)
+    }
 })
 
 actions.handle('save_favorite_filter', async (args, call) => {
-    if (typeof args.name !== 'string' || typeof args.filter !== 'string') {
+    const a = args && typeof args === 'object' ? args : {}
+    if (typeof a.name !== 'string' || typeof a.filter !== 'string') {
         return { error: { code: 'bad_args', message: '缺少 name 或 filter' } }
     }
-    const res = await fetch('/api/favorites', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: args.name, filter: args.filter }),
-        signal: call.signal,
-    })
-    const data = await res.json()
-    if (!data.ok) return { error: { code: 'failed', message: data.error || '保存失败' } }
-    await loadFavorites()
-    return { ok: true, output: { saved: true } }
+    try {
+        const res = await fetch('/api/favorites', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name: a.name, filter: a.filter }),
+            signal: call?.signal,
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || !data.ok) return { error: { code: 'failed', message: data.error || '保存失败' } }
+        await loadFavorites()
+        return { ok: true, output: { saved: true } }
+    } catch (e) {
+        return actionFailure(e)
+    }
 })
 
 actions.handle('list_favorite_filters', async (args, call) => {
-    const res = await fetch('/api/favorites', { signal: call.signal })
-    const data = await res.json()
-    return { ok: true, output: { favorites: data.favorites || [] } }
+    try {
+        const res = await fetch('/api/favorites', { signal: call?.signal })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || data.ok === false) {
+            return { error: { code: 'failed', message: data.error || '读取收藏失败' } }
+        }
+        return { ok: true, output: { favorites: Array.isArray(data.favorites) ? data.favorites : [] } }
+    } catch (e) {
+        return actionFailure(e)
+    }
 })
 
-actions.handle('load_example_json', async (args, call) => {
+actions.handle('load_example_json', async () => {
     const input = document.getElementById('json-input')
-    if (!input) return { error: { code: 'no_page', message: '页面尚未就绪' } }
+    const filter = document.getElementById('filter')
+    if (!input || !filter) return { error: { code: 'no_page', message: '页面尚未就绪' } }
+    clearTimeout(runTimer)
     input.value = examples.repo.input
-    document.getElementById('filter').value = examples.repo.filter
-    input.dispatchEvent(new Event('input', { bubbles: true }))
+    filter.value = examples.repo.filter
+    await run({ recordHistory: false })
     return { ok: true, output: { loaded: true } }
 })

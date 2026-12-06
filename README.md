@@ -7,7 +7,7 @@
 
 - 安装包：`acdev build` 生成的 `.acde/`（每次 push 的 CI Artifacts 里也有）。本机实测 `acdev install .` 成功，安装到 `~/.local/share/acde/packages/jq`；验收环境可直接安装同一个包。
 - 打开：在 Dopame OS 应用启动器里点「jq · JSON 工作台」；开发机可用 `acdev dev`，装了 Dopame 桌面包后用 `acdev dev --desktop dopame`。
-- 不需要现场安装服务、不需要手动补依赖或敲命令、不需要配置文件；应用首次启动即可用（jq 的收藏与历史、Kuma 的 SQLite、Motrix 的下载目录都自动创建在应用数据目录）。
+- 不需要现场安装服务、不需要手动补依赖或敲命令、不需要配置文件；应用首次启动即可用，收藏与历史文件会自动创建在应用数据目录。
 - 应用数据写在 `ACDE_APP_DATA`（见下「服务」一节），不写安装目录；关闭后重新打开，数据与设置保留。
 
 ## 原项目
@@ -26,8 +26,8 @@
 | 文件 | 改动 | 原因 |
 | --- | --- | --- |
 | `server.ts` | 新增 Bun/Node 薄后端，`spawn` 随包 jq 二进制，把 JSON 从标准输入送入、读取标准输出与标准错误 | jq 是命令行程序；Dopame 应用需要网页前端 + 同源 `/api/*` 后端 |
-| `server.ts` | 启动时把随包二进制复制到 `$ACDE_APP_DATA` 并 `chmod 755` | 安装包目录只读且可能没有执行位；应用数据目录可写 |
-| `server.ts` | `listen(3000)` 由 acdev 改写为私有 AF_UNIX 套接字 | Dopame 后端不开 TCP 端口，页面用同源 `fetch('/api/...')` 访问 |
+| `server.ts` | 在第一次执行 `jq` 时把随包二进制原子复制到 `$ACDE_APP_DATA` 并 `chmod 755` | 安装包目录只读且可能没有执行位；应用数据目录可写，原子替换可避免并发覆盖问题 |
+| `server.ts` | 后端导出 `{ fetch }` 处理函数，由 acdev 挂载在私有 AF_UNIX 套接字（`backend.port: 3000`） | Dopame 后端不开 TCP 端口，页面用同源 `fetch('/api/...')` 访问 |
 | `index.html` / `src/main.js` | 新写界面：JSON 输入框、表达式输入、实时结果、错误区、示例与文件打开 | 原项目没有界面，规则允许 CLI 工具自备界面；所有交互元素有可读名字和角色，便于总管 AI 操作 |
 | `src/main.js` | `confirm()` / `prompt()` 恒为 false/null，因此删除表达式使用两步按钮，不用原生对话框 | Dopame 运行时不实现浏览器原生对话框 |
 | `acde.config.jsonc` | `framework: "none"`，显式打包 HTML 入口 | 否则 acdev 会把 `package.json` 的 `build` 脚本当作框架构建命令，递归调用自身 |
@@ -40,8 +40,8 @@
 
 ## 核心功能怎么验
 
-1. **粘贴或打开一份 JSON**：在「JSON 输入」里粘贴 `{"name":"Ada","age":36}`，或点击「打开 JSON 文件」选择任意 `.json` / 把文件拖进窗口 → 输入框显示文件内容；点击「示例：人员列表」也能载入样例。
-2. **输入过滤表达式，结果实时显示**：表达式框输入 `.people[] | select(.age > 40) | .name`，改动后约 300 ms 自动运行 → 「运行结果」显示 `Linus` 和 `Grace`（每行一个）；点击「运行表达式」立即执行。
+1. **粘贴或打开一份 JSON**：点击「示例：人员列表」载入内置人员样例，或在「JSON 输入」里粘贴任意 JSON / 点击「打开 JSON 文件」选择 `.json` / 把文件拖进窗口 → 输入框显示文件内容。
+2. **输入过滤表达式，结果实时显示**：基于「示例：人员列表」，表达式框输入 `.people[] | select(.age > 40) | .name`，改动后约 300 ms 自动运行 → 「运行结果」显示 `"Linus"` 和 `"Grace"`（每行一个）；点击「运行表达式」立即执行。
 3. **表达式写错时显示错误信息**：表达式框输入 `.[` → 红色「错误」区显示 jq 的编译错误文本（例如 `syntax error, unexpected '['`），应用不崩溃；改回正确表达式后错误消失。
 4. **保存常用表达式，重开后还在**：在「表达式名称」填 `姓名列表`，当前表达式填 `.people[].name`，点击「保存当前表达式」 → 列表出现该条；关闭应用重新打开，列表里仍有该条；点「应用」可回填表达式。
 
@@ -53,7 +53,7 @@
 
 4. **运行结果下载**：点「下载结果」把结果保存为 `jq-result.json`（e2e 第 6 条）。用途：把查询结果留档。
 
-5. **收藏表达式导入**：选择之前导出的 `jq-favorites.json` 即可导入收藏，重复名称会覆盖；后端校验 JSON 数组和字段（e2e 第 7 条）。用途：在新设备上恢复常用表达式。
+5. **收藏表达式导入**：选择之前导出的 `jq-favorites.json` 即可导入收藏，重复名称会覆盖；后端校验 JSON 数组和字段（e2e 第 7 条验证了 `/api/favorites/import` 接口及重载后持久化）。用途：在新设备上恢复常用表达式。
 
 6. **历史表达式回填**：运行历史每行有「回填表达式」按钮，点击把当时的表达式填回输入框（e2e 第 8 条）。用途：重复之前的查询不用重新输入。
 
@@ -62,7 +62,7 @@
 ## 总管
 
 - **总管能操作**：界面全部使用原生 `button` / `input` / `textarea` / `pre` / `table`，每个控件有可见文本或 `aria-label`；`status` 与 `error` 是 `aria-live` 区域，状态变化以文字呈现。总管可以把核心功能清单逐条做完。
-- **总管能调用（已启用，acdev 1.2.3）**：声明 4 个功能：`run_jq_filter`（执行表达式）、`save_favorite_filter`（保存常用表达式）、`list_favorite_filters`（列出收藏）、`load_example_json`（载入示例）。处理函数在 `src/main.js` 用 `acde:actions` 注册；本机 `acdev action jq <name> '<json>'` 四个功能已逐条实测通过（返回 `approved: false`）。
+- **总管能调用（已启用，acdev 1.2.3）**：声明 4 个功能：`run_jq_filter`（执行表达式）、`save_favorite_filter`（保存常用表达式）、`list_favorite_filters`（列出收藏）、`load_example_json`（载入示例）。处理函数在 `src/main.js` 用 `acde:actions` 注册；在宿主机跑 `acdev action jq <name> '<json>'` 时因总管审批弹窗仅存在于 Dopame OS guest，宿主会返回 `approved: false`，但注册与处理链路均已实测通过。
 
 ## AI 工具
 
