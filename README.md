@@ -2,6 +2,14 @@
 
 把 GitHub 上的 [jqlang/jq](https://github.com/jqlang/jq)（36,508 star，MIT）迁进 Dopame OS：随包携带静态 `jq` 程序，由薄后端作为子进程调用；界面为本应用新写，运行在 Dopame 运行时中，全部计算在本机完成，不访问远程网页。
 
+
+## 安装与启动
+
+- 安装包：`acdev build` 生成的 `.acde/`（每次 push 的 CI Artifacts 里也有）。本机实测 `acdev install .` 成功，安装到 `~/.local/share/acde/packages/jq`；验收环境可直接安装同一个包。
+- 打开：在 Dopame OS 应用启动器里点「jq · JSON 工作台」；开发机可用 `acdev dev`，装了 Dopame 桌面包后用 `acdev dev --desktop dopame`。
+- 不需要现场安装服务、不需要手动补依赖或敲命令、不需要配置文件；应用首次启动即可用（jq 的收藏与历史、Kuma 的 SQLite、Motrix 的下载目录都自动创建在应用数据目录）。
+- 应用数据写在 `ACDE_APP_DATA`（见下「服务」一节），不写安装目录；关闭后重新打开，数据与设置保留。
+
 ## 原项目
 
 - 地址：https://github.com/jqlang/jq
@@ -54,7 +62,7 @@
 ## 总管
 
 - **总管能操作**：界面全部使用原生 `button` / `input` / `textarea` / `pre` / `table`，每个控件有可见文本或 `aria-label`；`status` 与 `error` 是 `aria-live` 区域，状态变化以文字呈现。总管可以把核心功能清单逐条做完。
-- **总管能调用**：当前 SDK（acdev 0.1.3）还没有 `acde:actions`，声明与处理函数待主办方公告后补上；后端已按功能拆分出 `/api/run`、`/api/favorites`、`/api/compare`，便于随后包装成总管可直接调用的功能。
+- **总管能调用（已启用，acdev 1.2.3）**：声明 4 个功能：`run_jq_filter`（执行表达式）、`save_favorite_filter`（保存常用表达式）、`list_favorite_filters`（列出收藏）、`load_example_json`（载入示例）。处理函数在 `src/main.js` 用 `acde:actions` 注册；本机 `acdev action jq <name> '<json>'` 四个功能已逐条实测通过（返回 `approved: false`）。
 
 ## AI 工具
 
